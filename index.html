@@ -113,6 +113,7 @@ const PREFIX = { suppliers: 'SUP', items: 'ITM', pos: 'PO', shipments: 'SHP', fr
 
 let db = null, mode = 'loading', view = 'dashboard', gotSnap = {}, loadTimer = null, current = null;
 let pendingImport = null, importMessage = '';
+let pendingMasterImport = null, masterImportMessage = '';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -282,12 +283,12 @@ function wrapTable(title, k, head, rows, addLabel) {
 const row = (k, r, cells) => `<tr class="click" data-act="edit" data-k="${k}" data-id="${esc(r.id)}">${cells.join('')}</tr>`;
 const td = v => `<td>${esc(v)}</td>`;
 function tableSuppliers() {
-  return wrapTable('Suppliers', 'suppliers', '<th>ID</th><th>Name</th><th>Country</th><th>Currency</th><th>Payment terms</th><th>Contact</th>',
-    state.suppliers.map(r => row('suppliers', r, [td(r.id), td(r.name), td(r.country), td(r.currency), td(r.terms), td(r.contact)])), 'Add supplier');
+  return wrapTable('Suppliers', 'suppliers', '<th>ID</th><th>Name</th><th>Country</th><th>Currency</th><th>Payment terms</th><th>Contact person</th><th>Email</th><th>Phone</th>',
+    state.suppliers.map(r => row('suppliers', r, [td(r.id), td(r.name), td(r.country), td(r.currency), td(r.terms), td(r.contactPerson || r.contact), td(r.email), td(r.phone)])), 'Add supplier');
 }
 function tableItems() {
-  return wrapTable('Items', 'items', '<th>ID</th><th>Description</th><th>Unit</th><th>HS code</th>',
-    state.items.map(r => row('items', r, [td(r.id), td(r.desc), td(r.unit), td(r.hs)])), 'Add item');
+  return wrapTable('Items', 'items', '<th>ID</th><th>Item code</th><th>Description</th><th>Category</th><th>Model</th><th>Color</th><th>Unit</th><th>HS code</th>',
+    state.items.map(r => row('items', r, [td(r.id), td(r.code), td(r.desc), td(r.category), td(r.model), td(r.color), td(r.unit), td(r.hs)])), 'Add item');
 }
 function tableFreightForwarders() {
   return wrapTable('Freight Forwarders', 'freightForwarders', '<th>ID</th><th>Company name</th><th>Country</th><th>Contact person</th><th>Email</th><th>Phone</th><th>Services</th>',
@@ -305,6 +306,29 @@ function tableShips() {
 
 /* ---------- Excel import: consolidated "data" worksheet, add-only ---------- */
 function importPage() {
+  const masterSummary = pendingMasterImport ? `
+    <div class="tiles">
+      <div class="tile"><b>${pendingMasterImport.stats.total}</b><span>Workbook rows</span></div>
+      <div class="tile"><b>${pendingMasterImport.stats.added}</b><span>New records to add</span></div>
+      <div class="tile"><b>${pendingMasterImport.stats.skipped}</b><span>Existing / duplicate skipped</span></div>
+      <div class="tile"><b>${pendingMasterImport.stats.invalid}</b><span>Invalid rows</span></div>
+    </div>
+    ${pendingMasterImport.errors.length ? `<hr><h3>Rows needing review (first 20)</h3><div class="scroll"><table><thead><tr><th>Excel row</th><th>Reason</th></tr></thead><tbody>${pendingMasterImport.errors.slice(0,20).map(x=>`<tr><td>${x.row}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <p class="muted">Add-only import. Existing records are never overwritten or deleted.</p>
+    <div class="actions"><button class="btn" data-act="clearMasterImport">Clear master preview</button><button class="btn primary" data-act="commitMasterImport" ${pendingMasterImport.writes.length ? '' : 'disabled'}>Confirm and import ${pendingMasterImport.writes.length} records</button></div>
+  ` : '';
+  const masterImport = `
+    <div class="panel">
+      <div class="head"><h2>Import master lists</h2><span class="chip">Add-only import</span></div>
+      <p>Upload each master list separately. Only the specified worksheet in each workbook is read.</p>
+      <div class="grid2">
+        <div><label for="supplierMasterFile">Supplier list · worksheet: Sheet1</label><input id="supplierMasterFile" type="file" accept=".xlsx,.xls,.xlsm"><div class="actions"><button class="btn" data-act="previewMaster" data-kind="suppliers">Preview supplier import</button></div></div>
+        <div><label for="itemMasterFile">Item list · worksheet: UWL Items</label><input id="itemMasterFile" type="file" accept=".xlsx,.xls,.xlsm"><div class="actions"><button class="btn" data-act="previewMaster" data-kind="items">Preview item import</button></div></div>
+        <div><label for="forwarderMasterFile">Freight forwarder list · worksheet: freight database</label><input id="forwarderMasterFile" type="file" accept=".xlsx,.xls,.xlsm"><div class="actions"><button class="btn" data-act="previewMaster" data-kind="freightForwarders">Preview forwarder import</button></div></div>
+      </div>
+      ${masterImportMessage ? `<p class="toast">${esc(masterImportMessage)}</p>` : ''}
+      ${masterSummary}
+    </div>`;
   const summary = pendingImport ? `
     <div class="tiles">
       <div class="tile"><b>${pendingImport.stats.total}</b><span>Excel rows</span></div>
@@ -323,7 +347,7 @@ function importPage() {
     <p class="muted">Only the consolidated <b>data</b> worksheet is read. Existing records are not overwritten. New item lines may be appended to a matching existing PO.</p>
     <div class="actions"><button class="btn" data-act="clearImport">Clear preview</button><button class="btn primary" data-act="commitImport" ${pendingImport.writes.length ? '' : 'disabled'}>Confirm and import ${pendingImport.writes.length} database records</button></div>
   ` : `<p class="empty">Choose your existing Excel workbook. The importer will read only the worksheet named <b>data</b>.</p>`;
-  return `<div class="panel"><div class="head"><h2>Import foreign purchases from Excel</h2><span class="chip">Add-only import</span></div>
+  return `${masterImport}<div class="panel"><div class="head"><h2>Import foreign purchases from Excel</h2><span class="chip">Add-only import</span></div>
     <p>Upload an .xlsx or .xls workbook containing the consolidated <b>data</b> worksheet. Factory-specific worksheets are ignored.</p>
     <label for="excelFile">Excel workbook</label><input id="excelFile" type="file" accept=".xlsx,.xls,.xlsm">
     <div class="actions"><button class="btn primary" data-act="previewImport">Validate and preview</button></div>
@@ -338,6 +362,97 @@ function importPage() {
     <li>Creates a shipment when shipping information is available and no shipment exists for that PO.</li>
     <li>Does not delete records or overwrite existing supplier/item records.</li>
   </ul></div>`;
+}
+
+const MASTER_IMPORTS = {
+  suppliers: { input:'supplierMasterFile', sheet:'Sheet1', label:'Supplier list' },
+  items: { input:'itemMasterFile', sheet:'UWL Items', label:'Item list' },
+  freightForwarders: { input:'forwarderMasterFile', sheet:'freight database', label:'Freight forwarder list' }
+};
+function buildMasterRecord(kind,row,id) {
+  if(kind==='suppliers') return {
+    id,name:cleanText(getCell(row,['Supplier Name'])),country:cleanText(getCell(row,['Country'])),
+    address:cleanText(getCell(row,['Address'])),contactPerson:cleanText(getCell(row,['Contact Person'])),
+    phone:cleanText(getCell(row,['Phone'])),email:cleanText(getCell(row,['Email'])),
+    contact:cleanText(getCell(row,['Contact Person']))||cleanText(getCell(row,['Email'])),
+    sourceImport:'Supplier_Contacts_Unique.xlsx'
+  };
+  if(kind==='items') return {
+    id,code:cleanText(getCell(row,['Item Code'])),desc:cleanText(getCell(row,['New Name','Item Name','Description'])),
+    category:cleanText(getCell(row,['Category'])),model:cleanText(getCell(row,['New Model','Model'])),
+    color:cleanText(getCell(row,['Color'])),unit:cleanText(getCell(row,['UOM','Unit'])),
+    hs:cleanText(getCell(row,['HS Code','HS code'])),sourceImport:'Item List.xlsx'
+  };
+  return {
+    id,name:cleanText(getCell(row,['company_name','Company Name'])),
+    email:cleanText(getCell(row,['company_email','Email'])),phone:cleanText(getCell(row,['company_phone','Phone'])),
+    address:cleanText(getCell(row,['address','Address'])),website:cleanText(getCell(row,['website','Website'])),
+    contactPerson:cleanText(getCell(row,['contact_person','Contact Person'])),
+    remarks:cleanText(getCell(row,['remarks','Remarks'])),country:'Bangladesh',
+    sourceImport:'Freight Forwarder List.xlsx'
+  };
+}
+function masterDuplicateKeys(kind,r) {
+  if(kind==='suppliers'||kind==='freightForwarders') return [norm(r.name)];
+  const keys=[];
+  if(r.code) keys.push('code:'+norm(r.code));
+  keys.push('desc:'+norm([r.desc,r.model,r.color,r.unit,r.hs].join('|')));
+  return keys;
+}
+async function buildMasterPreview(kind,file) {
+  if(!window.XLSX) throw new Error('Excel reader could not load. Refresh the page and try again.');
+  const cfg=MASTER_IMPORTS[kind]; if(!cfg) throw new Error('Unknown master list.');
+  const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true});
+  if(!book.SheetNames.includes(cfg.sheet)) throw new Error(`${cfg.label} workbook must contain a worksheet named "${cfg.sheet}".`);
+  const raw=XLSX.utils.sheet_to_json(book.Sheets[cfg.sheet],{defval:'',raw:true});
+  const existing=new Set();
+  state[kind].forEach(r=>masterDuplicateKeys(kind,r).forEach(k=>existing.add(k)));
+  const rows=[],errors=[]; let skipped=0,invalid=0;
+  const candidates=[];
+  raw.forEach((row,index)=>{
+    if(!Object.values(row).some(v=>cleanText(v)!=='')) return;
+    const rec=buildMasterRecord(kind,row,'');
+    if(!rec.name&&!rec.desc){invalid++;errors.push({row:index+2,reason:'Missing required name / description'});return;}
+    candidates.push({row:index+2,record:rec,source:row});
+  });
+  const unique=new Map();
+  candidates.forEach(entry=>{
+    const keys=masterDuplicateKeys(kind,entry.record);
+    const key=keys[0];
+    if(unique.has(key)){
+      skipped++;
+      const previous=unique.get(key);
+      const completeness=x=>Object.values(x.source).filter(v=>cleanText(v)!=='').length;
+      if(completeness(entry)>completeness(previous)) unique.set(key,entry);
+    } else unique.set(key,entry);
+  });
+  unique.forEach(entry=>{
+    const keys=masterDuplicateKeys(kind,entry.record);
+    if(keys.some(k=>existing.has(k))){skipped++;return;}
+    keys.forEach(k=>existing.add(k));
+    rows.push({row:entry.row,record:entry.record});
+  });
+  const counters={};
+  const writes=rows.map(x=>({k:kind,r:{...x.record,id:makeImportId(kind,counters)}}));
+  const total=raw.filter(r=>Object.values(r).some(v=>cleanText(v)!=='')).length;
+  pendingMasterImport={kind,label:cfg.label,stats:{total,added:writes.length,skipped,invalid},errors,writes};
+  masterImportMessage=`${cfg.label}: preview ready. Review the counts before confirming.`;
+  render();
+}
+async function commitMasterImport() {
+  if(!pendingMasterImport||!pendingMasterImport.writes.length)return;
+  try{
+    const writes=pendingMasterImport.writes;
+    for(let i=0;i<writes.length;i+=400){
+      const batch=db.batch();
+      writes.slice(i,i+400).forEach(({k,r})=>batch.set(db.collection(k).doc(r.id),r));
+      await batch.commit();
+    }
+    const count=writes.length,label=pendingMasterImport.label;
+    pendingMasterImport=null;
+    masterImportMessage=`${label} import completed. ${count} new records saved.`;
+  }catch(e){masterImportMessage='Import stopped: '+(e.message||'Firestore could not save the records. Check database permissions.');}
+  render();
 }
 function norm(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/\s+/g, ' '); }
 function cleanText(v) { return String(v == null ? '' : v).trim(); }
@@ -526,7 +641,7 @@ function costRow(c) {
   return `<div class="rowline cost">${sel('c_type', COST_TYPES, c.type, false)}<input name="c_amt" type="number" step="any" placeholder="Amount (base currency)" value="${esc(c.amount)}"><button type="button" class="btn small" data-act="rmrow">Remove</button></div>`;
 }
 function formFor(k, r) {
-  if (k === 'suppliers') return `<div class="grid2">${F('Name', 'name', r.name)}${F('Country', 'country', r.country)}${F('Currency', 'currency', r.currency)}${F('Payment terms', 'terms', r.terms)}</div>${F('Contact', 'contact', r.contact)}`;
+  if (k === 'suppliers') return `<div class="grid2">${F('Name', 'name', r.name)}${F('Country', 'country', r.country)}${F('Currency', 'currency', r.currency)}${F('Payment terms', 'terms', r.terms)}${F('Contact person', 'contactPerson', r.contactPerson || r.contact)}${F('Email', 'email', r.email, 'email')}${F('Phone', 'phone', r.phone)}</div>${F('Address', 'address', r.address)}`;
   if (k === 'items') return `<div class="grid2">${F('Description', 'desc', r.desc)}${F('Unit', 'unit', r.unit)}${F('HS code', 'hs', r.hs)}</div>`;
   if (k === 'freightForwarders') return `<div class="grid2">${F('Company name', 'name', r.name)}${F('Country', 'country', r.country)}${F('Contact person', 'contactPerson', r.contactPerson)}${F('Email', 'email', r.email, 'email')}${F('Phone', 'phone', r.phone)}${F('Website', 'website', r.website)}${F('Services (e.g. Sea, Air, Customs)', 'services', r.services)}${F('Preferred mode', 'preferredMode', r.preferredMode)}${F('Payment terms', 'paymentTerms', r.paymentTerms)}${F('Remarks', 'remarks', r.remarks)}</div>`;
   if (k === 'pos') {
@@ -568,7 +683,7 @@ function collect(k, base) {
   const fd = new FormData($('#form'));
   const g = n => fd.get(n) == null ? '' : String(fd.get(n)).trim();
   const r = Object.assign({}, base);
-  if (k === 'suppliers') Object.assign(r, { name: g('name'), country: g('country'), currency: g('currency'), terms: g('terms'), contact: g('contact') });
+  if (k === 'suppliers') Object.assign(r, { name: g('name'), country: g('country'), currency: g('currency'), terms: g('terms'), contact: g('contactPerson'), contactPerson: g('contactPerson'), email: g('email'), phone: g('phone'), address: g('address') });
   if (k === 'items') Object.assign(r, { desc: g('desc'), unit: g('unit'), hs: g('hs') });
   if (k === 'freightForwarders') Object.assign(r, { name: g('name'), country: g('country'), contactPerson: g('contactPerson'), email: g('email'), phone: g('phone'), website: g('website'), services: g('services'), preferredMode: g('preferredMode'), paymentTerms: g('paymentTerms'), remarks: g('remarks') });
   if (k === 'pos') {
@@ -594,6 +709,14 @@ document.addEventListener('click', async e => {
   const act = el.dataset.act;
   if (act === 'backdrop') { if (e.target === el) closeModal(); return; }
   if (act === 'tab') { view = el.dataset.v; render(); }
+  else if (act === 'previewMaster') {
+    const kind=el.dataset.kind, cfg=MASTER_IMPORTS[kind], file=cfg && document.getElementById(cfg.input)?.files?.[0];
+    if(!file){masterImportMessage='Choose the matching Excel file first.';render();return;}
+    el.disabled=true;
+    try{await buildMasterPreview(kind,file);}catch(err){masterImportMessage=err.message||'Could not read this workbook.';render();}
+  }
+  else if (act === 'clearMasterImport') { pendingMasterImport=null; masterImportMessage=''; render(); }
+  else if (act === 'commitMasterImport') { el.disabled=true; await commitMasterImport(); }
   else if (act === 'previewImport') { el.disabled = true; await previewImport(); }
   else if (act === 'clearImport') { pendingImport = null; importMessage = ''; render(); }
   else if (act === 'commitImport') { el.disabled = true; await commitImport(); }
