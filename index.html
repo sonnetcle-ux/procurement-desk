@@ -99,8 +99,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
-const KEYS = ['suppliers', 'items', 'pos', 'shipments'];
-const state = { suppliers: [], items: [], pos: [], shipments: [] };
+const KEYS = ['suppliers', 'items', 'pos', 'shipments', 'freightForwarders'];
+const state = { suppliers: [], items: [], pos: [], shipments: [], freightForwarders: [] };
 const PO_STATUS = ['Draft', 'Approved', 'Confirmed', 'In production', 'Shipped', 'Closed', 'Cancelled'];
 const OPEN_PO = ['Draft', 'Approved', 'Confirmed', 'In production', 'Shipped'];
 const SHIP_STATUS = ['Booked', 'In transit', 'At customs', 'Cleared', 'Delivered', 'Received'];
@@ -108,8 +108,8 @@ const DONE_SHIP = ['Delivered', 'Received'];
 const MODES = ['Sea', 'Air', 'Road', 'Rail'];
 const INCOTERMS = ['EXW', 'FCA', 'FOB', 'CFR', 'CIF', 'CPT', 'CIP', 'DAP', 'DDP'];
 const COST_TYPES = ['Freight', 'Insurance', 'Duty', 'Taxes', 'Clearing fees', 'Inland transport', 'Other'];
-const TABS = [['dashboard', 'Dashboard'], ['pos', 'Purchase orders'], ['shipments', 'Shipments'], ['suppliers', 'Suppliers'], ['items', 'Items'], ['import', 'Excel import']];
-const PREFIX = { suppliers: 'SUP', items: 'ITM', pos: 'PO', shipments: 'SHP' };
+const TABS = [['dashboard', 'Dashboard'], ['pos', 'Purchase orders'], ['shipments', 'Shipments'], ['suppliers', 'Suppliers'], ['items', 'Items'], ['freightForwarders', 'Freight Forwarders'], ['import', 'Excel import']];
+const PREFIX = { suppliers: 'SUP', items: 'ITM', pos: 'PO', shipments: 'SHP', freightForwarders: 'FFW' };
 
 let db = null, mode = 'loading', view = 'dashboard', gotSnap = {}, loadTimer = null, current = null;
 let pendingImport = null, importMessage = '';
@@ -249,7 +249,7 @@ function renderBar() {
 function render() {
   renderBar();
   $('#nav').innerHTML = TABS.map(t => `<button data-act="tab" data-v="${t[0]}" ${view === t[0] ? 'aria-current="page"' : ''}>${t[1]}</button>`).join('');
-  const f = { dashboard, pos: tablePOs, shipments: tableShips, suppliers: tableSuppliers, items: tableItems, import: importPage }[view];
+  const f = { dashboard, pos: tablePOs, shipments: tableShips, suppliers: tableSuppliers, items: tableItems, freightForwarders: tableFreightForwarders, import: importPage }[view];
   $('#main').innerHTML = f();
 }
 function sel(name, opts, val, blank) {
@@ -288,6 +288,10 @@ function tableSuppliers() {
 function tableItems() {
   return wrapTable('Items', 'items', '<th>ID</th><th>Description</th><th>Unit</th><th>HS code</th>',
     state.items.map(r => row('items', r, [td(r.id), td(r.desc), td(r.unit), td(r.hs)])), 'Add item');
+}
+function tableFreightForwarders() {
+  return wrapTable('Freight Forwarders', 'freightForwarders', '<th>ID</th><th>Company name</th><th>Country</th><th>Contact person</th><th>Email</th><th>Phone</th><th>Services</th>',
+    state.freightForwarders.map(r => row('freightForwarders', r, [td(r.id), td(r.name), td(r.country), td(r.contactPerson), td(r.email), td(r.phone), td(r.services)])), 'Add freight forwarder');
 }
 function tablePOs() {
   return wrapTable('Purchase orders', 'pos', '<th>Order Number</th><th>Date</th><th>Supplier</th><th>Incoterm</th><th>Status</th><th class="num">Goods value</th><th>Ship by</th>',
@@ -524,6 +528,7 @@ function costRow(c) {
 function formFor(k, r) {
   if (k === 'suppliers') return `<div class="grid2">${F('Name', 'name', r.name)}${F('Country', 'country', r.country)}${F('Currency', 'currency', r.currency)}${F('Payment terms', 'terms', r.terms)}</div>${F('Contact', 'contact', r.contact)}`;
   if (k === 'items') return `<div class="grid2">${F('Description', 'desc', r.desc)}${F('Unit', 'unit', r.unit)}${F('HS code', 'hs', r.hs)}</div>`;
+  if (k === 'freightForwarders') return `<div class="grid2">${F('Company name', 'name', r.name)}${F('Country', 'country', r.country)}${F('Contact person', 'contactPerson', r.contactPerson)}${F('Email', 'email', r.email, 'email')}${F('Phone', 'phone', r.phone)}${F('Website', 'website', r.website)}${F('Services (e.g. Sea, Air, Customs)', 'services', r.services)}${F('Preferred mode', 'preferredMode', r.preferredMode)}${F('Payment terms', 'paymentTerms', r.paymentTerms)}${F('Remarks', 'remarks', r.remarks)}</div>`;
   if (k === 'pos') {
     const sup = state.suppliers.map(s => [s.id, s.id + ' · ' + s.name]);
     return `<div class="grid2"><div><label>Supplier</label>${sel('supplierId', sup, r.supplierId, true)}</div>${F('Order date', 'date', r.date || today(), 'date')}
@@ -546,7 +551,7 @@ function formFor(k, r) {
         <p class="muted">Goods ${money(l.goodsTotal)} + costs ${money(l.costTotal)}. Shared costs are split across lines by goods value.</p>` : ''}`;
   }
 }
-const TITLES = { suppliers: 'supplier', items: 'item', pos: 'purchase order', shipments: 'shipment' };
+const TITLES = { suppliers: 'supplier', items: 'item', pos: 'purchase order', shipments: 'shipment', freightForwarders: 'freight forwarder' };
 function openModal(k, id) {
   const isNew = !id;
   const rec = isNew ? { id: nextId(k) } : clone(by(k, id));
@@ -565,6 +570,7 @@ function collect(k, base) {
   const r = Object.assign({}, base);
   if (k === 'suppliers') Object.assign(r, { name: g('name'), country: g('country'), currency: g('currency'), terms: g('terms'), contact: g('contact') });
   if (k === 'items') Object.assign(r, { desc: g('desc'), unit: g('unit'), hs: g('hs') });
+  if (k === 'freightForwarders') Object.assign(r, { name: g('name'), country: g('country'), contactPerson: g('contactPerson'), email: g('email'), phone: g('phone'), website: g('website'), services: g('services'), preferredMode: g('preferredMode'), paymentTerms: g('paymentTerms'), remarks: g('remarks') });
   if (k === 'pos') {
     Object.assign(r, { supplierId: g('supplierId'), date: g('date'), incoterm: g('incoterm'), status: g('status'), currency: g('currency'), rate: num(g('rate')) || 1, shipBy: g('shipBy') });
     const it = fd.getAll('l_item'), q = fd.getAll('l_qty'), p = fd.getAll('l_price');
@@ -611,6 +617,7 @@ document.addEventListener('submit', async e => {
   const rec = collect(current.k, base);
   if (current.k === 'suppliers' && !rec.name) { $('#toast').textContent = 'Enter a supplier name.'; return; }
   if (current.k === 'items' && !rec.desc) { $('#toast').textContent = 'Enter an item description.'; return; }
+  if (current.k === 'freightForwarders' && !rec.name) { $('#toast').textContent = 'Enter the freight forwarder company name.'; return; }
   if (current.k === 'pos' && !rec.supplierId) { $('#toast').textContent = 'Choose a supplier.'; return; }
   if (current.k === 'shipments' && !rec.poId) { $('#toast').textContent = 'Choose the purchase order this shipment carries.'; return; }
   try { await put(current.k, rec); closeModal(); }
