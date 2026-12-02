@@ -594,6 +594,9 @@ document.addEventListener('click', async e => {
   const act = el.dataset.act;
   if (act === 'backdrop') { if (e.target === el) closeModal(); return; }
   if (act === 'tab') { view = el.dataset.v; render(); }
+  else if (act === 'previewImport') { el.disabled = true; await previewImport(); }
+  else if (act === 'clearImport') { pendingImport = null; importMessage = ''; render(); }
+  else if (act === 'commitImport') { el.disabled = true; await commitImport(); }
   else if (act === 'add') openModal(el.dataset.k, null);
   else if (act === 'edit') openModal(el.dataset.k, el.dataset.id);
   else if (act === 'close') closeModal();
